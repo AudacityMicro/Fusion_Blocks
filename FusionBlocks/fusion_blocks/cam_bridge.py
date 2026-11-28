@@ -12,7 +12,7 @@ import adsk.cam
 import adsk.core
 import adsk.fusion
 
-from . import serialize
+from . import capture, serialize
 
 
 class BridgeError(Exception):
@@ -327,33 +327,78 @@ def list_tools(library_url):
     return out
 
 
+def _tool_identity(tool):
+    desc, _ = _tool_param(tool, "tool_description")
+    num, _ = _tool_param(tool, "tool_number")
+    _dia, dia_expr = _tool_param(tool, "tool_diameter")
+    flutes, _ = _tool_param(tool, "tool_numberOfFlutes")
+    return desc, num, dia_expr, flutes
+
+
+def _preset_names(tool):
+    return [serialize.safe_get(p, "name") for p in serialize.iter_collection(tool.presets)]
+
+
 def _resolve_tool(spec):
-    """Find the tool and preset for a Tool add-on pick. Returns (tool, preset, warnings)."""
-    lib = _library_at(spec.get("library"))
+    """Find the tool and preset for a Tool add-on pick. Returns (tool, preset, warnings).
+
+    A library can hold several tools with the same number and description
+    (e.g. one per preset set), so the pick stores the tool's index too. The
+    index is used when the tool there still matches; otherwise the best match
+    by description, number, diameter and preset is used.
+    """
     want_desc, want_num = spec.get("description"), spec.get("number")
-    match = None
-    for tool in serialize.iter_collection(lib):
-        desc, _ = _tool_param(tool, "tool_description")
-        num, _ = _tool_param(tool, "tool_number")
-        if desc == want_desc and (want_num is None or num == want_num):
-            match = tool
-            break
-        if match is None and want_desc and desc == want_desc:
-            match = tool
+    want_dia, want_preset = spec.get("diameter"), spec.get("preset")
+    want_flutes = spec.get("flutes")
+    match, warnings = None, []
+
+    if spec.get("json"):
+        # An exact copy of the tool, captured from an operation.
+        try:
+            match = adsk.cam.Tool.createFromJson(spec["json"])
+        except Exception as e:  # noqa: BLE001
+            warnings.append("Could not rebuild the embedded tool ({}); looking it up instead."
+                            .format(e))
+    if match is not None:
+        return match, _find_preset(match, want_preset, want_desc, warnings), warnings
+
+    lib = _library_at(spec.get("library") or DOCUMENT_LIBRARY_URL)
+    tools = list(serialize.iter_collection(lib))
+
+    def matches(tool):
+        desc, num, dia, flutes = _tool_identity(tool)
+        return (desc == want_desc and (want_num is None or num == want_num)
+                and (not want_dia or dia == want_dia)
+                and (want_flutes is None or flutes == want_flutes))
+
+    index = spec.get("index")
+    if isinstance(index, int) and 0 <= index < len(tools) and matches(tools[index]):
+        match = tools[index]
+    else:
+        candidates = [t for t in tools if matches(t)]
+        if want_preset:
+            with_preset = [t for t in candidates if want_preset in _preset_names(t)]
+            candidates = with_preset or candidates
+        if candidates:
+            match = candidates[0]
+            if len(candidates) > 1:
+                warnings.append("Several tools match '{}' (#{}); used the first.".format(
+                    want_desc, want_num))
     if match is None:
         raise BridgeError("Tool '{}' (#{}) not found in {}.".format(
             want_desc, want_num, spec.get("library")))
-    warnings, preset = [], None
-    want_preset = spec.get("preset")
-    if want_preset:
-        for p in serialize.iter_collection(match.presets):
-            if serialize.safe_get(p, "name") == want_preset:
-                preset = p
-                break
-        if preset is None:
-            warnings.append("Preset '{}' not found on tool '{}'; using tool defaults.".format(
-                want_preset, want_desc))
-    return match, preset, warnings
+    return match, _find_preset(match, want_preset, want_desc, warnings), warnings
+
+
+def _find_preset(tool, want_preset, want_desc, warnings):
+    if not want_preset:
+        return None
+    for p in serialize.iter_collection(tool.presets):
+        if serialize.safe_get(p, "name") == want_preset:
+            return p
+    warnings.append("Preset '{}' not found on tool '{}'; using tool defaults.".format(
+        want_preset, want_desc))
+    return None
 
 
 # -- apply -------------------------------------------------------------------
@@ -471,7 +516,10 @@ def apply_plan(plan, setup_index=None, generate=False):
                                        lambda: holder["setup"].parameters, s["params"])
             holder["setup"] = cam.setups.add(setup_input)
             holder["setup"].name = s["name"]
-            return finish()
+            warnings = finish()
+            if s.get("wcs"):
+                warnings += _apply_wcs_axes(holder["setup"], s["wcs"])
+            return warnings
 
         if not run("setup", setup_step, make_setup):
             return report
@@ -480,3 +528,183 @@ def apply_plan(plan, setup_index=None, generate=False):
                        lambda s=step: _create_operation(holder["setup"], s, generate)[1]):
                 return report
     return report
+
+
+# ======================================================================
+# Milestone 3: import existing setups and operations as blocks
+# ======================================================================
+
+_type_names_cache = {}
+
+
+def _setup_type_name(setup):
+    if not _type_names_cache:
+        _type_names_cache.update(_operation_type_names())
+    return _type_names_cache.get(setup.operationType, "MillingOperation")
+
+
+def _tool_pick_for(op):
+    """Describe an operation's tool as a Tool add-on pick (document library)."""
+    tool = serialize.safe_get(op, "tool")
+    if tool is None:
+        return None
+    identity = _tool_identity(tool)
+    desc, num, dia, flutes = identity
+    if not desc and num is None:
+        return None
+    preset = serialize.safe_get(serialize.safe_get(op, "toolPreset"), "name")
+    index = None
+    try:
+        for i, t in enumerate(serialize.iter_collection(_cam().documentToolLibrary)):
+            if _tool_identity(t) == identity and (not preset or preset in _preset_names(t)):
+                index = i
+                break
+    except Exception:  # noqa: BLE001
+        pass
+    pick = {"library": DOCUMENT_LIBRARY_URL, "index": index, "description": desc,
+            "number": num, "diameter": dia, "flutes": flutes, "preset": preset}
+    try:
+        pick["json"] = tool.toJson()  # exact copy, including local edits
+    except Exception:  # noqa: BLE001
+        pass
+    return pick
+
+
+def _capture_op(setup, op):
+    strategy = _operation_strategy_name(op)
+    op_dump = {"name": op.name, "strategy": strategy,
+               "parameters": serialize.serialize_parameters(op.parameters)}
+    try:
+        default_input = setup.operations.createInput(strategy)
+    except Exception as e:  # noqa: BLE001
+        raise BridgeError("Can't read defaults for '{}' ({}): {}".format(op.name, strategy, e))
+    default_dump = {"parameters": serialize.serialize_parameters(default_input.parameters)}
+    return capture.toolpath_block(op_dump, default_dump, _tool_pick_for(op))
+
+
+def capture_operation(setup_index, operation_index):
+    setup = _setup(setup_index)
+    ops = setup.allOperations
+    if not isinstance(operation_index, int) or not 0 <= operation_index < ops.count:
+        raise BridgeError("Operation index {} is out of range.".format(operation_index))
+    return {"block": _capture_op(setup, ops.item(operation_index))}
+
+
+def capture_selected_operation():
+    selections = _app().userInterface.activeSelections
+    for sel in serialize.iter_collection(selections):
+        op = adsk.cam.Operation.cast(sel.entity)
+        if op is not None:
+            return {"block": _capture_op(op.parentSetup, op)}
+    raise BridgeError("Select one operation in the Fusion browser first.")
+
+
+def capture_setup(setup_index):
+    """Stock + Setup blocks (with all its toolpaths) from an existing setup."""
+    setup = _setup(setup_index)
+    setup_type = _setup_type_name(setup)
+    warnings, toolpaths = [], []
+    for op in serialize.iter_collection(setup.allOperations):
+        try:
+            toolpaths.append(_capture_op(setup, op))
+        except BridgeError as e:
+            warnings.append(str(e))
+    setup_dump = {"name": setup.name, "parameters": serialize.serialize_parameters(setup.parameters)}
+    default_dump = setup_type_parameters(setup_type)
+    axes = {}
+    for key, letter in addon_axes():
+        param = setup.parameters.itemByName("wcs_orientation_axis" + letter)
+        if param is None or not serialize.safe_get(param, "isEnabled", True):
+            continue
+        entities = _selection_entities(param)
+        if not entities:
+            continue
+        direction = _principal_direction(entities[0])
+        if direction:
+            axes[key] = direction
+        else:
+            warnings.append("WCS {} axis is picked on geometry that isn't along a model axis; "
+                            "set it in the WCS add-on.".format(letter))
+    blocks = capture.setup_blocks(setup_dump, default_dump, setup_type, toolpaths, axes)
+    return {"blocks": blocks, "warnings": warnings}
+
+
+def addon_axes():
+    from . import addons as addon_mod
+    return addon_mod.WCS_AXES
+
+
+def _selection_entities(param):
+    """Entities picked in a selection parameter (CadObjectParameterValue)."""
+    value = serialize.safe_get(param, "value")
+    items = serialize.safe_get(value, "value")
+    if items is None:
+        return []
+    try:
+        return [e for e in items if e is not None]
+    except TypeError:
+        return [items]
+
+
+def _principal_direction(entity):
+    """"+X"/"-Y"/... for an axis, a straight edge or a planar face along a model axis."""
+    vec = None
+    axis = adsk.fusion.ConstructionAxis.cast(entity)
+    edge = adsk.fusion.BRepEdge.cast(entity)
+    face = adsk.fusion.BRepFace.cast(entity)
+    try:
+        if axis is not None:
+            vec = axis.geometry.direction
+        elif edge is not None:
+            line = adsk.core.Line3D.cast(edge.geometry)
+            if line is not None:
+                vec = line.startPoint.vectorTo(line.endPoint)
+        elif face is not None:
+            ok, normal = face.evaluator.getNormalAtPoint(face.pointOnFace)
+            if ok:
+                vec = normal
+    except Exception:  # noqa: BLE001
+        vec = None
+    if vec is None:
+        return None
+    comps = [vec.x, vec.y, vec.z]
+    length = sum(c * c for c in comps) ** 0.5
+    if length == 0:
+        return None
+    comps = [c / length for c in comps]
+    i = max(range(3), key=lambda k: abs(comps[k]))
+    if abs(comps[i]) < 0.999:
+        return None
+    return ("+" if comps[i] > 0 else "-") + "XYZ"[i]
+
+
+def _apply_wcs_axes(setup, wcs):
+    """Select origin axes for the WCS axis parameters and set the flips."""
+    warnings = []
+    design = adsk.fusion.Design.cast(
+        _app().activeDocument.products.itemByProductType("DesignProductType"))
+    root = design.rootComponent if design else None
+    if root is None:
+        return ["No design found for WCS axes."]
+    origin_axes = {"X": root.xConstructionAxis, "Y": root.yConstructionAxis,
+                   "Z": root.zConstructionAxis}
+    for axis_param, direction in (wcs.get("axes") or {}).items():
+        letter = axis_param[-1]
+        param = setup.parameters.itemByName(axis_param)
+        flip_param = setup.parameters.itemByName("wcs_orientation_flip" + letter)
+        if param is None:
+            warnings.append("Unknown parameter '{}' (skipped).".format(axis_param))
+            continue
+        try:
+            param.value.value = [origin_axes[direction[-1]]]
+        except Exception as e:  # noqa: BLE001
+            warnings.append("Could not pick the {} axis ({}): {}".format(letter, direction, e))
+            continue
+        want_flip = bool((wcs.get("flips") or {}).get("wcs_orientation_flip" + letter))
+        flip = want_flip != (direction[0] == "-")
+        if flip_param is not None:
+            try:
+                flip_param.expression = "true" if flip else "false"
+            except Exception as e:  # noqa: BLE001
+                warnings.append("Could not set {} flip: {}".format(letter, e))
+    return warnings

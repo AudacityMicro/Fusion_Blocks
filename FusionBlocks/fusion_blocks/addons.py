@@ -43,6 +43,11 @@ def _set(value):
 
 # ---------------------------------------------------------------- catalog
 
+AXIS_CHOICES = [{"value": "", "name": "(not set)"}] + [
+    {"value": sign + axis, "name": "Model {}{}".format(sign, axis)}
+    for axis in "XYZ" for sign in "+-"]
+WCS_AXES = (("zAxis", "Z"), ("xAxis", "X"), ("yAxis", "Y"))
+
 def _heights_fields():
     fields = []
     for key, label in HEIGHTS:
@@ -90,8 +95,17 @@ CATALOG = [
             {"key": "origin", "label": "Origin", "kind": "paramChoice", "param": "wcs_origin_mode"},
             {"key": "boxPoint", "label": "Box point", "kind": "paramChoice",
              "param": "wcs_origin_boxPoint"},
+            {"key": "zAxis", "label": "Z axis along", "kind": "choice", "default": "",
+             "choices": AXIS_CHOICES,
+             "help": "For orientations that pick axes: the model direction to use. "
+                     "Picks the matching origin axis on any part."},
+            {"key": "xAxis", "label": "X axis along", "kind": "choice", "default": "",
+             "choices": AXIS_CHOICES},
+            {"key": "yAxis", "label": "Y axis along", "kind": "choice", "default": "",
+             "choices": AXIS_CHOICES},
             {"key": "flipZ", "label": "Flip Z", "kind": "bool", "default": False},
             {"key": "flipX", "label": "Flip X", "kind": "bool", "default": False},
+            {"key": "flipY", "label": "Flip Y", "kind": "bool", "default": False},
         ],
     },
     {
@@ -161,9 +175,27 @@ def compile_addon(addon):
     return fn(settings)
 
 
+def is_formula(expr):
+    """True if an expression refers to other parameters (vs. a plain value)."""
+    text = str(expr or "")
+    return "_" in text or "?" in text or "(" in text or "Math." in text
+
+
+def order_writes(pairs):
+    """Plain values first, then formulas (stable).
+
+    Linked parameters (feed = chip load x rpm x flutes) would otherwise hit a
+    circular reference halfway through: write the base values, then the
+    formulas that use them.
+    """
+    return [p for p in pairs if not is_formula(p[1])] + [p for p in pairs if is_formula(p[1])]
+
+
 def _compile_tool(s):
-    tool = s.get("tool") or {}
-    return {"owns": ["@tool", "tool_*"], "writes": [], "extra": {"tool": tool}}
+    tool = dict(s.get("tool") or {})
+    cutting = tool.pop("cutting", None) or {}
+    writes = order_writes([[name, str(expr)] for name, expr in cutting.items()])
+    return {"owns": ["@tool", "tool_*"], "writes": writes, "extra": {"tool": tool}}
 
 
 def _compile_heights(s):
@@ -181,6 +213,12 @@ def _compile_heights(s):
 
 
 def _compile_wcs(s):
+    """WCS add-on. Axis directions need a selection, which the bridge makes.
+
+    extra["wcs"]["axes"] maps the axis parameter to a model direction ("+Y");
+    the bridge selects that origin axis and sets the flip parameter, combining
+    the requested flip with the direction's sign.
+    """
     writes = []
     if _set(s.get("orientation")):
         writes.append(["wcs_orientation_mode", quote(s["orientation"])])
@@ -188,9 +226,20 @@ def _compile_wcs(s):
         writes.append(["wcs_origin_mode", quote(s["origin"])])
     if _set(s.get("boxPoint")):
         writes.append(["wcs_origin_boxPoint", quote(s["boxPoint"])])
-    writes.append(["wcs_orientation_flipZ", _bool_expr(s.get("flipZ"))])
-    writes.append(["wcs_orientation_flipX", _bool_expr(s.get("flipX"))])
-    return {"owns": ["wcs_*"], "writes": writes, "extra": {}}
+    for name, expr in sorted((s.get("params") or {}).items()):
+        if name.startswith("wcs_"):
+            writes.append([name, str(expr)])
+    axes, flips = {}, {}
+    for key, letter in WCS_AXES:
+        flip_param = "wcs_orientation_flip" + letter
+        direction = s.get(key)
+        if _set(direction):
+            axes["wcs_orientation_axis" + letter] = direction
+            flips[flip_param] = bool(s.get("flip" + letter))
+        else:
+            writes.append([flip_param, _bool_expr(s.get("flip" + letter))])
+    extra = {"wcs": {"axes": axes, "flips": flips}} if axes else {}
+    return {"owns": ["wcs_*"], "writes": writes, "extra": extra}
 
 
 def _compile_model(s):

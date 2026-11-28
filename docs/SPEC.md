@@ -284,8 +284,8 @@ library/
 ## Milestones
 
 1. **Bridge and introspection.** Local server, window, setup types and strategies, full parameter dumps. *(Built.)*
-2. **Single stack, apply.** *(Built; awaiting first run inside Fusion.)* Stock, Setup and toolpath blocks; WCS, Tool, Heights, Parameter override add-ons; ownership locking; full editors; save and apply one template.
-3. **Nesting and geometry.** Nested templates, versioning, cycles; Model, Fixture, pocket, contour, hole detection; Capture from Fusion and Edit in Fusion's dialog.
+2. **Single stack, apply.** *(Built; verified in Fusion.)* Stock, Setup and toolpath blocks; WCS, Tool, Heights, Parameter override add-ons; ownership locking; full editors; save and apply one template.
+3. **Nesting and geometry.** Nested templates, versioning, cycles; Model, Fixture, pocket, contour, hole detection; Capture from Fusion and Edit in Fusion's dialog. *(Built and verified: nested templates, version pinning, cycles, import setup / capture operation with exact tools, cutting data and WCS axes. Still to do: geometry detection add-ons, Fixture, Edit in Fusion's dialog.)*
 4. **Inputs and conditions.** Inputs, pass-through, Condition add-on, tool tie-breaks, stock carried between setups, preview polish, Undo this apply.
 5. **Extras.** Post/NC program add-on, setup sheets, optional local Fusion MCP access.
 

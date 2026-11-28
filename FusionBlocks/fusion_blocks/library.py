@@ -62,6 +62,10 @@ class Library:
     def _path(self, template_id, version):
         return os.path.join(self.templates_dir, "{}.v{}.json".format(template_id, version))
 
+    def resolve(self, template_id, version=None):
+        """Resolver for nested templates (model.expand / compiler)."""
+        return self.load(template_id, version)
+
     def list_templates(self):
         out = []
         for template_id, versions in sorted(self._scan().items()):
@@ -75,7 +79,8 @@ class Library:
                 "name": data.get("name", template_id),
                 "latestVersion": latest,
                 "versions": versions,
-                "mode": model.template_mode(data),
+                "mode": model.template_mode(data, self.resolve),
+                "blockCount": sum(1 for _ in model.iter_blocks(data)),
                 "savedAt": data.get("savedAt"),
             })
         out.sort(key=lambda d: d["name"].lower())
@@ -100,7 +105,7 @@ class Library:
     # -- writing -----------------------------------------------------------
     def save(self, template):
         """Save as the next version. Returns the saved template."""
-        norm = model.normalize(template)
+        norm = model.normalize(template, self.resolve)
         if norm["conflicts"]:
             raise LibraryError("Can't save: " + "; ".join(norm["conflicts"]))
         data = norm["template"]

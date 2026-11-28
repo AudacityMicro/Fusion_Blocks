@@ -55,6 +55,19 @@ document; open a part before pressing **Reload** in the palette.
   everywhere else and shows who owns it. Dropping an add-on clears any block
   defaults it now owns (Undo brings them back). An add-on that would take a
   parameter someone else owns is refused.
+- **From Fusion (palette):** *Import a setup* turns a setup in the open
+  document into a Stock block and a Setup block with all its toolpaths.
+  *Capture an operation* / *Capture selected operation* turns one operation
+  into a toolpath block (dropped into the selected setup). Only values that
+  differ from Fusion's defaults are kept. Each toolpath gets a Tool add-on
+  holding an exact copy of its tool (including local edits) and its feeds,
+  speeds and coolant; the setup gets WCS (axis directions as model
+  directions, so it works on any part) and Model add-ons.
+- **Saved templates (palette):** drop a saved template into another one. It
+  stays linked (follows the latest version, or pin a version) until you
+  **Unpack** it into editable blocks. Toolpath-only templates can go inside a
+  setup; templates that create setups go at the top level. Cycles and missing
+  templates are flagged.
 - **Two kinds of template:**
   - Stock + Setup blocks: applying creates new setups with their toolpaths.
   - Toolpaths only: applying adds them to a setup you pick.
@@ -80,8 +93,19 @@ Checked on Windows against a real part (Nov 2026):
 - Applying a toolpath template into an existing setup created the operation
   with the tool, preset feeds/speeds, and heights set, with no warnings.
 
-Not yet tried in Fusion: creating new setups from Stock + Setup blocks, WCS
-and Model add-ons on a real setup.
+Round trip on the same part (import a setup, apply it as a new setup,
+compare every parameter): both setups (17 and 4 toolpaths) came back with
+all toolpath values matching, except per-toolpath model overrides
+(`includeSetupModel`, `overrideModel`), which Fusion does not allow through
+the API. Setup values, stock and WCS orientation matched exactly. A
+template nesting the imported one applied the same way, with no warnings.
+
+Known limits:
+
+- Per-toolpath model overrides can't be set by the API.
+- Geometry selections (contours, pockets, holes) aren't captured yet: they
+  are part-specific. Toolpaths that need them are created without selections.
+- WCS origin by picked point isn't captured; box points are.
 
 ## Using the Inspector page (Milestone 1)
 
@@ -176,6 +200,9 @@ Replies are `{"ok": true, "result": ...}` or
 | `compile` | `template` | apply plan or errors (local) |
 | `applyTemplate` | `template`, `setup_index`, `generate` | compile, then create in Fusion |
 | `listTemplates` / `loadTemplate` / `saveTemplate` | | library (local) |
+| `captureSetup` | `setup_index` | Stock + Setup blocks with all toolpaths |
+| `captureOperation` | `setup_index`, `operation_index` | one toolpath block |
+| `captureSelectedOperation` | | toolpath block from the Fusion selection |
 
 Differences from the spec so far:
 

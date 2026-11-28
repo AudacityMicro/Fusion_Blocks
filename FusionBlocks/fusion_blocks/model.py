@@ -18,6 +18,8 @@ Blocks::
      "addons": [addon, ...], "stack": [toolpath, ...]}
     {"kind": "toolpath", "id", "name", "enabled", "strategy", "defaults": {...},
      "addons": [addon, ...]}
+    {"kind": "template", "id", "name", "enabled", "ref": "<template id>",
+     "version": null | N}        # null = latest; expanded at compile time
 
 Add-ons::
 
@@ -32,7 +34,7 @@ from . import addons as addon_mod
 
 SCHEMA = 1
 DEFAULT_SETUP_TYPE = "MillingOperation"
-TOP_LEVEL_KINDS = ("stock", "setup", "toolpath")
+TOP_LEVEL_KINDS = ("stock", "setup", "toolpath", "template")
 
 
 def new_template(name="Untitled", setup_type=DEFAULT_SETUP_TYPE):
@@ -46,6 +48,8 @@ def block_label(block):
         return name
     if block.get("kind") == "toolpath":
         return block.get("strategy") or "toolpath"
+    if block.get("kind") == "template":
+        return block.get("ref") or "template"
     return block.get("kind", "block").capitalize()
 
 
@@ -87,13 +91,112 @@ def iter_blocks(template):
                 yield child, block
 
 
-def template_mode(template):
+def template_mode(template, resolver=None):
+    """"newSetups" if the template creates setups, else "intoSetup".
+
+    Nested template blocks count when a resolver is given: one that creates
+    setups makes the parent create setups too.
+    """
     kinds = {b.get("kind") for b in template.get("stack", [])}
-    return "newSetups" if kinds & {"setup", "stock"} else "intoSetup"
+    if kinds & {"setup", "stock"}:
+        return "newSetups"
+    if resolver is not None and "template" in kinds:
+        expanded, _errors = expand(template, resolver)
+        if {b.get("kind") for b in expanded.get("stack", [])} & {"setup", "stock"}:
+            return "newSetups"
+    return "intoSetup"
 
 
-def normalize(template):
+# ---------------------------------------------------------------- nesting
+
+class _Expander:
+    def __init__(self, resolver):
+        self.resolver = resolver
+        self.errors = []
+
+    def error(self, owner_id, message):
+        self.errors.append({"blockId": owner_id, "message": message})
+
+    def load(self, block, seen, owner_id):
+        ref = block.get("ref")
+        label = block.get("name") or ref
+        if not ref:
+            self.error(owner_id, "Template block '{}' has no template picked.".format(label))
+            return None
+        if ref in seen:
+            self.error(owner_id, "Template '{}' would contain itself ({}).".format(
+                label, " > ".join(list(seen) + [ref])))
+            return None
+        try:
+            return self.resolver(ref, block.get("version"))
+        except Exception as e:  # noqa: BLE001 - LibraryError or anything else
+            self.error(owner_id, "Template '{}': {}".format(label, e))
+            return None
+
+    def expand_list(self, blocks, seen, prefix, inside_setup, owner_id):
+        """Expand template blocks in a list. Returns the new list."""
+        items = []  # (original block, expanded blocks, child mode or None)
+        for b in blocks:
+            owner = owner_id or b.get("id")
+            if b.get("kind") != "template":
+                nb = copy.deepcopy(b)
+                nb["id"] = prefix + str(b.get("id"))
+                for a in nb.get("addons", []) or []:
+                    a["id"] = prefix + str(a.get("id"))
+                if nb.get("kind") == "setup":
+                    nb["stack"] = self.expand_list(b.get("stack", []), seen, prefix, True, owner_id)
+                items.append((b, [nb], None))
+                continue
+            if not is_enabled(b):
+                continue
+            child = self.load(b, seen, owner)
+            if child is None:
+                continue
+            ref = b["ref"]
+            child_blocks = self.expand_list(child.get("stack", []), seen + (ref,),
+                                            prefix + str(b.get("id")) + "/", inside_setup, owner)
+            creates = any(c.get("kind") in ("stock", "setup") for c in child_blocks)
+            items.append((b, child_blocks, "newSetups" if creates else "intoSetup"))
+
+        list_creates = any(orig.get("kind") in ("stock", "setup") or mode == "newSetups"
+                           for orig, _exp, mode in items)
+        out = []
+        for orig, expanded, mode in items:
+            label = orig.get("name") or orig.get("ref")
+            owner = owner_id or orig.get("id")
+            if mode == "newSetups" and inside_setup:
+                self.error(owner, "Template '{}' creates setups, so it can't go inside a setup."
+                           .format(label))
+                continue
+            if mode == "intoSetup" and not inside_setup and list_creates:
+                self.error(owner, "Template '{}' has only toolpaths; put it inside a setup."
+                           .format(label))
+                continue
+            out.extend(expanded)
+        return out
+
+
+def expand(template, resolver, seen=None):
+    """Replace template blocks with the blocks they reference, recursively.
+
+    Returns (expanded copy, errors). Expanded block ids are prefixed with the
+    template block's id ("tb1/tp-3"), so a template used twice stays unique.
+    Errors point at the outermost template block that holds the problem.
+    """
+    t = copy.deepcopy(template)
+    start = tuple(seen or ())
+    if not start and t.get("id"):
+        start = (t["id"],)
+    ex = _Expander(resolver)
+    t["stack"] = ex.expand_list(template.get("stack", []), start, "", False, None)
+    return t, ex.errors
+
+
+def normalize(template, resolver=None):
     """Check a template and enforce one owner per setting.
+
+    ``resolver(ref, version)`` loads nested templates; without it, template
+    blocks are only checked for having a ref.
 
     Returns a dict:
       template   cleaned copy (block defaults now owned elsewhere are removed)
@@ -109,14 +212,31 @@ def normalize(template):
     t.setdefault("setupType", DEFAULT_SETUP_TYPE)
     t.setdefault("stack", [])
     r = _Result()
-    mode = template_mode(t)
+    mode = template_mode(t, resolver)
 
     _check_ids(t, r)
     _check_structure(t, r, mode)
+    child_stock = {}
+    if resolver is not None:
+        _expanded, nest_errors = expand(t, resolver)
+        r.errors += nest_errors
+        for block in t["stack"]:
+            if block.get("kind") == "template" and is_enabled(block):
+                sub, _e = expand({"id": t.get("id"), "stack": [block]}, resolver)
+                child_stock[block["id"]] = any(
+                    b.get("kind") == "stock" and is_enabled(b) for b in sub["stack"])
+    else:
+        for block, _parent in iter_blocks(t):
+            if block.get("kind") == "template" and not block.get("ref"):
+                r.error(block, "Template block has no template picked.")
 
     stock = None
     for block in t["stack"]:
         kind = block.get("kind")
+        if kind == "template":
+            if child_stock.get(block.get("id")):
+                stock = block  # the nested template brings its own stock
+            continue
         if kind == "stock":
             _normalize_stock(block, r)
             stock = block if is_enabled(block) else stock
@@ -126,7 +246,9 @@ def normalize(template):
             block.setdefault("setupType", t["setupType"])
             entries = []
             if stock is not None:
-                entries += [{"pattern": p, "ownerId": stock["id"], "ownerLabel": "Stock"}
+                label = "Stock" if stock.get("kind") == "stock" else "Stock (from {})".format(
+                    block_label(stock))
+                entries += [{"pattern": p, "ownerId": stock["id"], "ownerLabel": label}
                             for p in addon_mod.STOCK_OWNS]
             _normalize_owned_block(block, r, entries, "setup")
             enabled_children = [c for c in block.get("stack", []) if is_enabled(c)]
@@ -172,7 +294,7 @@ def _check_structure(t, r, mode):
             r.error(block, "Toolpath '{}' must be inside a setup.".format(block_label(block)))
         if kind == "setup":
             for child in block.get("stack", []):
-                if child.get("kind") != "toolpath":
+                if child.get("kind") not in ("toolpath", "template"):
                     r.conflicts.append("Only toolpaths can go inside a setup ('{}' is a {}).".format(
                         block_label(child), child.get("kind")))
         if kind == "toolpath" and not (block.get("strategy") or "").strip():
@@ -245,7 +367,9 @@ def _check_addon_ready(addon, block, r):
     settings = addon.get("settings") or {}
     if addon.get("type") == "tool":
         tool = settings.get("tool") or {}
-        if not tool.get("library") or not (tool.get("description") or tool.get("number") is not None):
+        picked = tool.get("json") or (
+            tool.get("library") and (tool.get("description") or tool.get("number") is not None))
+        if not picked:
             r.error(block, "Tool add-on on '{}' has no tool picked.".format(block_label(block)))
     if addon.get("type") == "override" and not (settings.get("param") or "").strip():
         r.warn(block, "A parameter override on '{}' has no parameter.".format(block_label(block)))

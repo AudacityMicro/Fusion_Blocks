@@ -17,7 +17,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "FusionBlocks"))
 
-from fusion_blocks import api  # noqa: E402
+from fusion_blocks import api, capture  # noqa: E402
 from fusion_blocks.library import Library  # noqa: E402
 from fusion_blocks.server import BlocksServer  # noqa: E402
 
@@ -160,6 +160,52 @@ class FakeBridge:
     @staticmethod
     def list_tools(library_url):
         return TOOLS.get(library_url, [])
+
+    OPS = [{"index": 0, "name": "Face1", "strategy": "face"},
+           {"index": 1, "name": "Adaptive rough", "strategy": "adaptive2d"},
+           {"index": 2, "name": "Finish contour", "strategy": "contour2d"}]
+
+    @staticmethod
+    def list_operations(setup_index):
+        return FakeBridge.OPS
+
+    @staticmethod
+    def _op_dump(op):
+        params = strategy_params(op["strategy"])
+        changed = []
+        for prm in params:
+            prm = dict(prm)
+            if prm["name"] == "tolerance":
+                prm["expression"] = "0.0004 in"
+            if prm["name"] == "bottomHeight_mode":
+                prm["expression"] = "'from model bottom'"
+            changed.append(prm)
+        return {"name": op["name"], "strategy": op["strategy"], "parameters": changed}
+
+    @staticmethod
+    def capture_operation(setup_index, operation_index):
+        op = FakeBridge.OPS[operation_index]
+        pick = {"library": "local://Shop tools", "index": 0, "description": "1/2in 3FL Alu",
+                "number": 1, "diameter": "0.5 in", "preset": "Alu rough"}
+        return {"block": capture.toolpath_block(FakeBridge._op_dump(op),
+                                                {"parameters": strategy_params(op["strategy"])}, pick)}
+
+    @staticmethod
+    def capture_selected_operation():
+        return FakeBridge.capture_operation(0, 2)
+
+    @staticmethod
+    def capture_setup(setup_index):
+        tps = [FakeBridge.capture_operation(0, i)["block"] for i in range(len(FakeBridge.OPS))]
+        current = [dict(x) for x in SETUP_PARAMS]
+        for prm in current:
+            if prm["name"] == "job_stockOffsetSides":
+                prm["expression"] = "0.05 in"
+            if prm["name"] == "wcs_origin_boxPoint":
+                prm["expression"] = "'top center'"
+        blocks = capture.setup_blocks({"name": "Setup1", "parameters": current},
+                                      {"parameters": SETUP_PARAMS}, "MillingOperation", tps)
+        return {"blocks": blocks, "warnings": []}
 
     @staticmethod
     def apply_plan(plan, setup_index=None, generate=False):

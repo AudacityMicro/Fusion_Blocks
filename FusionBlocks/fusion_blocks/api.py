@@ -28,6 +28,10 @@ BRIDGE_METHODS = {
     "setupTypeParameters": "setup_type_parameters",
     "listToolLibraries": "list_tool_libraries",
     "listTools": "list_tools",
+    # Milestone 3
+    "captureOperation": "capture_operation",
+    "captureSelectedOperation": "capture_selected_operation",
+    "captureSetup": "capture_setup",
 }
 
 APPLY_TIMEOUT_S = 600
@@ -40,8 +44,10 @@ def make_dispatch(call_on_main, bridge, library=None):
     and returns its result (or raises).
     """
 
+    resolver = library.resolve if library is not None else None
+
     def apply_template(template, setup_index=None, generate=False):
-        compiled = compiler.compile_template(template)
+        compiled = compiler.compile_template(template, resolver)
         if not compiled["ok"]:
             return {"ok": False, "errors": compiled["errors"], "report": None}
         report = call_on_main(bridge.apply_plan, _timeout=APPLY_TIMEOUT_S,
@@ -60,8 +66,8 @@ def make_dispatch(call_on_main, bridge, library=None):
         "catalog": addons.catalog,
         "newTemplate": lambda name="Untitled", setup_type=model.DEFAULT_SETUP_TYPE:
             model.new_template(name, setup_type),
-        "normalize": lambda template: model.normalize(template),
-        "compile": lambda template: compiler.compile_template(template),
+        "normalize": lambda template: model.normalize(template, resolver),
+        "compile": lambda template: compiler.compile_template(template, resolver),
         "applyTemplate": apply_template,
         "libraryInfo": lambda: need_library().info(),
         "listTemplates": lambda: need_library().list_templates(),

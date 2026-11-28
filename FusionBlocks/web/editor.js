@@ -53,6 +53,7 @@ const S = {
   dirty: false,
   drag: null,
   connected: false,
+  library: [],              // saved templates (listTemplates)
 };
 
 const SETUP_TYPE_LABELS = {
@@ -135,6 +136,7 @@ function allBlocks(t = S.template) {
 function blockLabel(b) {
   if (b.name && b.name.trim()) return b.name.trim();
   if (b.kind === "toolpath") return b.strategy || "Toolpath";
+  if (b.kind === "template") return b.ref || "Template";
   return b.kind[0].toUpperCase() + b.kind.slice(1);
 }
 
@@ -254,10 +256,29 @@ function newBlock(item) {
       setupType: item.setupType, defaults: {}, addons: [], stack: [],
     };
   }
+  if (item.kind === "template") {
+    return {
+      kind: "template", id: uid("tpl"), name: item.name, enabled: true, ref: item.ref,
+      version: null, mode: item.mode, blockCount: item.blockCount,
+    };
+  }
   return {
     kind: "toolpath", id: uid("tp"), name: item.title || item.strategy, enabled: true,
     strategy: item.strategy, defaults: {}, addons: [],
   };
+}
+
+function libraryEntry(ref) {
+  return S.library.find((x) => x.id === ref) || null;
+}
+
+function templateMode(b) {
+  const e = libraryEntry(b.ref);
+  return (e && e.mode) || b.mode || "intoSetup";
+}
+
+async function refreshLibrary() {
+  try { S.library = await call("listTemplates"); } catch (e) { S.library = []; }
 }
 
 function newAddon(type) {
@@ -370,6 +391,25 @@ function renderPalette() {
     }
   }
 
+  const libSec = section("Saved templates");
+  const libItems = S.library.filter((x) => x.id !== S.template.id && match(x.name, x.id));
+  if (!libItems.length) {
+    const others = S.library.filter((x) => x.id !== S.template.id).length;
+    libSec.appendChild(h("div", { class: "pal-empty" },
+      others ? "No matches." : "Saved templates show here, ready to drop into this one."));
+  }
+  for (const x of libItems) {
+    item(libSec, "sw-template", x.name, { kind: "template", ref: x.id, name: x.name, mode: x.mode, blockCount: x.blockCount },
+      x.mode === "newSetups" ? "setups" : "toolpaths");
+  }
+
+  if (match("import", "capture", "fusion", "setup", "operation")) {
+    const fus = section("From Fusion");
+    fus.appendChild(h("button", { class: "pal-btn", onclick: openImportSetup, title: "Turn a setup in the open document into Stock + Setup blocks with all its toolpaths" }, "Import a setup…"));
+    fus.appendChild(h("button", { class: "pal-btn", onclick: openCaptureOperation, title: "Turn one operation in the open document into a toolpath block" }, "Capture an operation…"));
+    fus.appendChild(h("button", { class: "pal-btn", onclick: captureSelected, title: "Capture the operation selected in Fusion's browser" }, "Capture selected operation"));
+  }
+
   const addSec = section("Add-ons");
   for (const a of S.catalog.addons) {
     if (match(a.label, a.description)) {
@@ -435,6 +475,12 @@ function renderBlock(b, step) {
   if (b.kind === "toolpath") sub = b.strategy;
   if (b.kind === "setup") sub = `${SETUP_TYPE_LABELS[b.setupType] || b.setupType} setup`;
   if (b.kind === "stock") sub = stockSummary(b);
+  if (b.kind === "template") {
+    const e = libraryEntry(b.ref);
+    const ver = b.version ? `v${b.version}` : `latest${e ? ` (v${e.latestVersion})` : ""}`;
+    const n = (e && e.blockCount) || b.blockCount;
+    sub = `template · ${ver} · ${templateMode(b) === "newSetups" ? "creates setups" : "toolpaths"}${n ? ` · ${n} blocks` : ""}${e ? "" : " · missing"}`;
+  }
 
   const el = h("div", {
     class: classes.join(" "), draggable: "true", dataset: { id: b.id },
@@ -450,7 +496,7 @@ function renderBlock(b, step) {
     errs.length ? h("span", { class: "lego-err" }, `${errs.length} issue${errs.length > 1 ? "s" : ""}`) : null,
   ));
 
-  if (b.kind !== "stock") el.appendChild(renderSockets(b));
+  if (b.kind === "setup" || b.kind === "toolpath") el.appendChild(renderSockets(b));
 
   if (b.kind === "setup") {
     const inner = h("div", { class: "lego-inner" });
@@ -471,6 +517,8 @@ function stockSummary(b) {
   if (s.mode) bits.push(s.mode);
   if (s.offsetSides) bits.push(`sides ${s.offsetSides}`);
   if (s.offsetTop) bits.push(`top ${s.offsetTop}`);
+  const n = Object.keys(b.defaults || {}).length;
+  if (n) bits.push(`${n} stock value${n === 1 ? "" : "s"}`);
   return bits.join(", ") || "stock";
 }
 
@@ -528,11 +576,19 @@ function dragKind() {
   return loc ? loc.block.kind : null;
 }
 
+function dragTemplateMode() {
+  const d = S.drag;
+  if (!d) return null;
+  if (d.from === "palette") return d.item.mode || "intoSetup";
+  const loc = findBlock(d.id);
+  return loc ? templateMode(loc.block) : null;
+}
+
 function canDropOnGap(parentId) {
   const kind = dragKind();
   if (!kind || kind === "addon") return false;
-  if (parentId) return kind === "toolpath";
-  return ["stock", "setup", "toolpath"].includes(kind);
+  if (parentId) return kind === "toolpath" || (kind === "template" && dragTemplateMode() === "intoSetup");
+  return ["stock", "setup", "toolpath", "template"].includes(kind);
 }
 
 function canDropAddon(block, entry) {
@@ -607,7 +663,7 @@ async function quickAdd(item) {
   }
   const block = newBlock(item);
   const ok = await commit((t) => {
-    if (item.kind === "toolpath") {
+    if (item.kind === "toolpath" || (item.kind === "template" && item.mode !== "newSetups")) {
       const selLoc = selBlock ? findBlock(selBlock.id, t) : null;
       const setup = selLoc ? (selLoc.block.kind === "setup" ? selLoc.block : selLoc.parent) : null;
       const lastSetup = [...t.stack].reverse().find((b) => b.kind === "setup");
@@ -715,7 +771,59 @@ function renderTemplateInspector(pane) {
   if (S.libraryInfo) pane.appendChild(h("p", { class: "muted mono" }, `Library: ${S.libraryInfo.templatesDir}`));
 }
 
+function renderTemplateBlockInspector(pane, b) {
+  const e = libraryEntry(b.ref);
+  appendAll(pane,
+    h("div", { class: "kind" }, "Nested template"),
+    h("h2", {}, blockLabel(b)),
+    h("p", { class: "muted mono" }, b.ref),
+    e ? null : h("div", { class: "issue error" }, "This template is not in the library."),
+  );
+  pane.appendChild(checkField("Enabled", b.enabled !== false,
+    (v) => commit((t) => { findBlock(b.id, t).block.enabled = v; })));
+  if (e) {
+    pane.appendChild(field("Version", h("select", {
+      onchange: (ev) => commit((t) => { findBlock(b.id, t).block.version = ev.target.value ? Number(ev.target.value) : null; }),
+    }, h("option", { value: "", selected: !b.version }, `Latest (v${e.latestVersion}), follows updates`),
+    ...[...e.versions].reverse().map((v) => h("option", { value: v, selected: b.version === v }, `Pinned to v${v}`)))));
+  }
+  pane.appendChild(h("p", { class: "muted" }, "Linked, not copied: applying uses the saved template. Unpack to copy its blocks in and edit them here."));
+  pane.appendChild(h("div", { class: "row-actions" },
+    h("button", { onclick: () => unpackTemplate(b.id), disabled: !e }, "Unpack"),
+    h("button", { onclick: () => openTemplateForEdit(b.ref), disabled: !e }, "Open template"),
+    h("button", { class: "danger", onclick: () => removeById(b.id) }, "Delete")));
+  const issues = issuesList(b.id);
+  if (issues) pane.appendChild(issues);
+}
+
+function reId(block) {
+  const b = clone(block);
+  b.id = uid(b.kind === "setup" ? "setup" : b.kind === "stock" ? "stock" : b.kind === "template" ? "tpl" : "tp");
+  for (const a of b.addons || []) a.id = uid(a.type);
+  if (b.stack) b.stack = b.stack.map(reId);
+  return b;
+}
+
+async function unpackTemplate(blockId) {
+  const b = findBlock(blockId).block;
+  let child;
+  try { child = await call("loadTemplate", { id: b.ref, version: b.version }); } catch (e) { toast(e.message, "error"); return; }
+  const blocks = child.stack.map(reId);
+  await commit((t) => {
+    const loc = findBlock(blockId, t);
+    loc.list.splice(loc.index, 1, ...blocks);
+  });
+  S.selected = null;
+  render();
+}
+
+async function openTemplateForEdit(ref) {
+  if (S.dirty && !confirm("Discard unsaved changes to this template?")) return;
+  try { await loadTemplate(await call("loadTemplate", { id: ref })); } catch (e) { toast(e.message, "error"); }
+}
+
 function renderBlockInspector(pane, b) {
+  if (b.kind === "template") { renderTemplateBlockInspector(pane, b); return; }
   const kindLabel = b.kind === "toolpath" ? `Toolpath · ${b.strategy}` : b.kind === "setup"
     ? `${SETUP_TYPE_LABELS[b.setupType] || b.setupType} setup` : "Stock";
   appendAll(pane, h("div", { class: "kind" }, kindLabel), h("h2", {}, blockLabel(b)));
@@ -815,7 +923,7 @@ function renderSettingField(f, value, dump, onchange) {
   }
   if (f.kind === "choice") {
     return field(f.label, h("select", { onchange: (e) => onchange(e.target.value) },
-      ...f.choices.map((c) => h("option", { value: c.value, selected: c.value === value }, c.name))));
+      ...f.choices.map((c) => h("option", { value: c.value, selected: c.value === (value ?? "") }, c.name))), f.help);
   }
   if (f.kind === "paramChoice") {
     const p = dump && dump.byName[f.param];
@@ -824,10 +932,16 @@ function renderSettingField(f, value, dump, onchange) {
         dump ? `Fusion has no '${f.param}' choice list here; type the value.` : "Connect to Fusion to list choices.");
     }
     return field(f.label, h("select", { onchange: (e) => onchange(e.target.value) },
-      h("option", { value: "", selected: !value }, `(Fusion default: ${choiceName(p, unquote(p.expression))})`),
+      h("option", { value: "", selected: !value }, isFormula(p.expression)
+        ? "(Fusion default)" : `(Fusion default: ${choiceName(p, unquote(p.expression))})`),
       ...p.choices.map((c) => h("option", { value: unquote(c.value), selected: unquote(c.value) === unquote(value) }, c.name))));
   }
   return field(f.label, textInput(value, onchange));
+}
+
+function isFormula(expr) {
+  const t = String(expr || "");
+  return t.includes("_") || t.includes("?") || t.includes("(") || t.includes("Math.");
 }
 
 function choiceName(p, value) {
@@ -868,8 +982,33 @@ function renderParamValueField(f, value, p, onchange) {
     p ? `Fusion default: ${p.expression}` : null);
 }
 
+function cuttingNote(tool, onchange) {
+  const cutting = tool.cutting || {};
+  const names = Object.keys(cutting);
+  if (!names.length) return null;
+  const rows = names.map((n) => h("div", { class: "mono", style: "font-size:11.5px" }, `${n.replace("tool_", "")} = ${cutting[n]}`));
+  return h("div", { class: "owned-note" },
+    h("div", {}, h("b", {}, `Cutting data from Fusion (${names.length})`), " is written after the preset, so these values win:"),
+    ...rows,
+    h("div", { style: "margin-top:6px" }, h("button", {
+      onclick: () => { const t2 = { ...tool }; delete t2.cutting; onchange(t2); },
+    }, "Use the preset's values instead")));
+}
+
 async function renderToolField(tool, onchange) {
   const box = h("div", {});
+  if (tool.json) {
+    box.appendChild(h("div", { class: "owned-note" },
+      h("b", {}, `T${tool.number ?? "?"} · ${tool.description || "tool"} · ${tool.diameter || ""}${tool.flutes ? ` · ${tool.flutes} flutes` : ""}`),
+      h("div", {}, "An exact copy of the tool from the operation it was captured from, including any edits made there."),
+      h("div", { style: "margin-top:6px" }, h("button", {
+        onclick: () => { const t2 = { ...tool }; delete t2.json; onchange(t2); },
+      }, "Pick from a library instead"))));
+    if (tool.preset) box.appendChild(h("p", { class: "muted" }, `Preset: ${tool.preset}`));
+    const note = cuttingNote(tool, onchange);
+    if (note) box.appendChild(note);
+    return box;
+  }
   let libs = [];
   try { libs = await loadToolLibs(); } catch (e) {
     box.appendChild(h("div", { class: "help" }, e.message));
@@ -887,11 +1026,14 @@ async function renderToolField(tool, onchange) {
     box.appendChild(h("div", { class: "help" }, e.message));
     return box;
   }
-  const current = tools.find((x) => x.description === tool.description && (tool.number == null || x.number === tool.number));
+  const sameTool = (x) => x.description === tool.description && (tool.number == null || x.number === tool.number);
+  const current = (tool.index != null && tools[tool.index] && sameTool(tools[tool.index]))
+    ? tools[tool.index] : tools.find(sameTool);
   const toolSelect = h("select", {
     onchange: (e) => {
       const x = tools[Number(e.target.value)];
-      onchange({ library: tool.library, description: x.description, number: x.number, preset: x.presets[0] || null });
+      onchange({ library: tool.library, index: x.index, description: x.description, number: x.number,
+        diameter: x.diameter, flutes: x.flutes, preset: x.presets[0] || null });
     },
   }, h("option", { value: "", selected: !current }, tools.length ? "(pick a tool)" : "(library is empty)"),
   ...tools.map((x, i) => h("option", { value: String(i), selected: x === current },
@@ -905,6 +1047,8 @@ async function renderToolField(tool, onchange) {
   ...current.presets.map((p) => h("option", { value: p, selected: p === tool.preset }, p)));
   box.appendChild(field("Feeds & speeds preset", presetSelect,
     current.presets.length ? null : "This tool has no presets."));
+  const note = cuttingNote(tool, onchange);
+  if (note) box.appendChild(note);
   return box;
 }
 
@@ -1073,6 +1217,8 @@ async function saveTemplate() {
     await renormalize();
     render();
     toast(`Saved ${saved.name} v${saved.version}`);
+    await refreshLibrary();
+    render();
   } catch (e) {
     toast(e.message, "error");
   }
@@ -1160,6 +1306,93 @@ function showReport(out) {
   openModal("Apply report", body, [h("button", { class: "primary", onclick: closeModal }, "Done")]);
 }
 
+// ---------------------------------------------------------------- import from Fusion
+async function insertBlocks(blocks, { intoSetupId = null } = {}) {
+  const ok = await commit((t) => {
+    const target = intoSetupId ? findBlock(intoSetupId, t).block.stack : t.stack;
+    target.push(...blocks);
+  });
+  if (ok && blocks.length) select(blocks[blocks.length - 1].id);
+  return ok;
+}
+
+function selectedSetupId() {
+  const loc = S.selected && findBlock(S.selected);
+  if (!loc) return null;
+  if (loc.block.kind === "setup") return loc.block.id;
+  return loc.parent ? loc.parent.id : null;
+}
+
+async function openImportSetup() {
+  let setups;
+  try { setups = await call("listSetups"); } catch (e) { toast(e.message, "error"); return; }
+  if (!setups.length) { toast("The open document has no setups to import.", "error"); return; }
+  const body = h("div", {},
+    h("p", { class: "muted" }, "Creates a Stock block and a Setup block with every toolpath in it. Only values that differ from Fusion's defaults are kept; each toolpath's tool comes along as a Tool add-on."),
+    ...setups.map((su) => h("div", { class: "lib-row" },
+      h("div", {}, h("b", {}, su.name), h("div", { class: "muted" }, `${su.operationType} · ${su.operationCount} operations`)),
+      h("span", {}), h("span", {}),
+      h("button", {
+        onclick: async (ev) => {
+          ev.target.disabled = true; ev.target.textContent = "Importing…";
+          try {
+            const out = await call("captureSetup", { setup_index: su.index });
+            closeModal();
+            await insertBlocks(out.blocks);
+            if (out.warnings.length) toast(`${out.warnings.length} operation(s) skipped: ${out.warnings[0]}`, "error");
+            else toast(`Imported ${su.name} with ${out.blocks[1].stack.length} toolpaths.`);
+          } catch (e) { toast(e.message, "error"); ev.target.disabled = false; ev.target.textContent = "Import"; }
+        },
+      }, "Import"))));
+  openModal("Import a setup from Fusion", body);
+}
+
+async function openCaptureOperation() {
+  let setups;
+  try { setups = await call("listSetups"); } catch (e) { toast(e.message, "error"); return; }
+  if (!setups.length) { toast("The open document has no setups.", "error"); return; }
+  const setupSelect = h("select", {}, ...setups.map((su) => h("option", { value: su.index }, su.name)));
+  const list = h("div", {});
+  const load = async () => {
+    list.innerHTML = "";
+    const ops = await call("listOperations", { setup_index: Number(setupSelect.value) });
+    for (const op of ops) {
+      list.appendChild(h("div", { class: "lib-row" },
+        h("div", {}, h("b", {}, op.name), h("div", { class: "muted mono" }, op.strategy || "")),
+        h("span", {}), h("span", {}),
+        h("button", {
+          onclick: async (ev) => {
+            ev.target.disabled = true;
+            try {
+              const out = await call("captureOperation", { setup_index: Number(setupSelect.value), operation_index: op.index });
+              closeModal();
+              await placeCaptured(out.block);
+            } catch (e) { toast(e.message, "error"); ev.target.disabled = false; }
+          },
+        }, "Capture")));
+    }
+  };
+  setupSelect.addEventListener("change", load);
+  openModal("Capture an operation", h("div", {}, field("Setup", setupSelect), list));
+  try { await load(); } catch (e) { toast(e.message, "error"); }
+}
+
+async function captureSelected() {
+  try {
+    const out = await call("captureSelectedOperation");
+    await placeCaptured(out.block);
+  } catch (e) { toast(e.message, "error"); }
+}
+
+async function placeCaptured(block) {
+  const setupId = selectedSetupId();
+  const ok = await insertBlocks([block], { intoSetupId: setupId });
+  if (ok) {
+    const n = Object.keys(block.defaults).length;
+    toast(`Captured ${block.name}: ${n} value${n === 1 ? " differs" : "s differ"} from Fusion defaults${setupId ? "" : " (added at the end; select a setup first to put it inside)"}.`);
+  }
+}
+
 // ================================================================ wiring
 function wire() {
   $("#palette-search").addEventListener("input", renderPalette);
@@ -1206,6 +1439,7 @@ async function boot() {
     return;
   }
   try { S.libraryInfo = await call("libraryInfo"); } catch (e) { /* optional */ }
+  await refreshLibrary();
   render();
   try {
     S.setupTypes = await call("listSetupTypes");

@@ -27,9 +27,19 @@ class CompileError(Exception):
         self.errors = errors
 
 
-def compile_template(template):
+def compile_template(template, resolver=None):
     """Return {"ok": True, "plan", "warnings", "notices"} or
-    {"ok": False, "errors": [...], "warnings": [...]}."""
+    {"ok": False, "errors": [...], "warnings": [...]}.
+
+    Nested template blocks are expanded first (needs ``resolver``)."""
+    has_nested = any(b.get("kind") == "template" for b, _p in model.iter_blocks(template))
+    if has_nested:
+        if resolver is None:
+            return {"ok": False, "warnings": [], "errors": [
+                {"blockId": None, "message": "Nested templates need the template library."}]}
+        template, errors = model.expand(template, resolver)
+        if errors:
+            return {"ok": False, "errors": errors, "warnings": []}
     norm = model.normalize(template)
     problems = [{"blockId": None, "message": c} for c in norm["conflicts"]] + norm["errors"]
     if problems:
@@ -87,8 +97,9 @@ def _setup_step(block, stock):
         "blockId": block["id"],
         "name": model.block_label(block),
         "setupType": block.get("setupType", model.DEFAULT_SETUP_TYPE),
-        "params": params,
+        "params": addon_mod.order_writes(params),
         "models": extra.get("models"),
+        "wcs": extra.get("wcs"),
         "operations": [_operation_step(c) for c in block.get("stack", [])
                        if c.get("kind") == "toolpath" and model.is_enabled(c)],
     }
@@ -100,6 +111,6 @@ def _operation_step(block):
         "blockId": block["id"],
         "name": model.block_label(block),
         "strategy": block["strategy"],
-        "params": _defaults(block) + writes,
+        "params": addon_mod.order_writes(_defaults(block) + writes),
         "tool": extra.get("tool"),
     }
