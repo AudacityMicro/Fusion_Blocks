@@ -25,7 +25,8 @@ header {
 }
 header h1 { font-size: 18px; margin: 0; }
 .subtitle { color: var(--muted); font-size: 13px; }
-.pill { margin-left: auto; font-size: 12px; padding: 3px 10px; border-radius: 999px; }
+.navlink { margin-left: auto; font-size: 13px; color: var(--accent); }
+.pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; }
 .pill-on { background: #e3f6ea; color: var(--ok); }
 .pill-off { background: #fde8e8; color: var(--bad); }
 

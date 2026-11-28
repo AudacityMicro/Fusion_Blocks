@@ -2,72 +2,51 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Toolpath Blocks</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="editor.css">
 </head>
 <body>
-  <header>
-    <h1>Toolpath Blocks</h1>
-    <span class="subtitle">Milestone 1: parameter introspection</span>
+  <header class="topbar">
+    <div class="brand">Toolpath Blocks</div>
+    <input id="tpl-name" class="tpl-name" type="text" placeholder="Template name" aria-label="Template name">
+    <span id="tpl-version" class="muted"></span>
+    <div class="group">
+      <button id="btn-new" title="New template">New</button>
+      <button id="btn-open" title="Open a template from the library">Open</button>
+      <button id="btn-save" title="Save as a new version (Ctrl+S)">Save</button>
+    </div>
+    <div class="group">
+      <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
+      <button id="btn-redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+    </div>
+    <button id="btn-apply" class="primary" title="Create these setups and toolpaths in Fusion">Apply to Fusion</button>
+    <a class="navlink" href="inspect.html" title="Raw parameter dumps (Milestone 1 page)">Inspector</a>
     <span id="conn" class="pill pill-off">Connecting…</span>
   </header>
 
-  <main>
-    <section class="panel" id="status-panel">
-      <h2>Fusion</h2>
-      <dl id="status"></dl>
-      <button id="refresh">Refresh</button>
-    </section>
+  <div class="layout">
+    <aside class="palette" id="palette">
+      <input id="palette-search" type="search" placeholder="Search blocks">
+      <div id="palette-body"></div>
+    </aside>
 
-    <section class="panel">
-      <h2>Source</h2>
-      <label>Setup
-        <select id="setup"></select>
-      </label>
+    <main class="canvas-wrap">
+      <div class="canvas" id="canvas"></div>
+      <div class="trash" id="trash" title="Drop here to delete">Drop here to delete</div>
+    </main>
 
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-mode="strategy">Strategy defaults</button>
-        <button class="tab" data-mode="setup">Setup parameters</button>
-        <button class="tab" data-mode="operation">Existing operation</button>
-        <button class="tab" data-mode="selected">Selected in Fusion</button>
-      </div>
+    <aside class="inspector" id="inspector"></aside>
+  </div>
 
-      <div class="mode" data-mode="strategy">
-        <label>Strategy <select id="strategy"></select></label>
-      </div>
-      <div class="mode hidden" data-mode="operation">
-        <label>Operation <select id="operation"></select></label>
-      </div>
-      <div class="mode hidden" data-mode="setup">
-        <p class="hint">Every parameter on the chosen setup (WCS, stock, model…).</p>
-      </div>
-      <div class="mode hidden" data-mode="selected">
-        <p class="hint">Select one operation in Fusion's browser, then load.</p>
-      </div>
+  <footer class="statusbar" id="statusbar"></footer>
 
-      <button id="load" class="primary">Load parameters</button>
-    </section>
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+  </div>
+  <div class="toasts" id="toasts"></div>
 
-    <section class="panel wide">
-      <div class="result-head">
-        <h2 id="result-title">Parameters</h2>
-        <input id="filter" type="search" placeholder="Filter by name or title">
-        <label class="inline"><input id="editable-only" type="checkbox"> Editable only</label>
-        <button id="download" disabled>Download JSON</button>
-      </div>
-      <p id="message" class="hint"></p>
-      <div class="table-wrap">
-        <table id="params">
-          <thead>
-            <tr><th>Name</th><th>Title</th><th>Kind</th><th>Value</th><th>Expression</th><th>Flags</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-
-  <script src="app.js"></script>
+  <script src="editor.js"></script>
 </body>
 </html>

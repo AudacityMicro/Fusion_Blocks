@@ -7,6 +7,7 @@ import webbrowser
 import adsk.core
 
 from .fusion_blocks import api, cam_bridge, commands, config
+from .fusion_blocks.library import Library
 from .fusion_blocks.main_thread import MainThreadDispatcher
 from .fusion_blocks.server import BlocksServer
 
@@ -35,7 +36,7 @@ def run(context):
         main = MainThreadDispatcher(app)
         _state["main"] = main
         server = BlocksServer(
-            dispatch=api.make_dispatch(main.call, cam_bridge),
+            dispatch=api.make_dispatch(main.call, cam_bridge, Library()),
             static_dir=os.path.join(_HERE, "web"))
         server.start()
         _state["server"] = server

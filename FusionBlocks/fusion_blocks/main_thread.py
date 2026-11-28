@@ -44,17 +44,18 @@ class MainThreadDispatcher:
         self._handler = _Handler(self)
         self._event.add(self._handler)
 
-    def call(self, fn, **kwargs):
+    def call(self, fn, _timeout=None, **kwargs):
         """Run fn(**kwargs) on the main thread and return its result."""
         if threading.current_thread() is self._main_thread:
             return fn(**kwargs)  # already there; firing an event would deadlock
+        timeout = _timeout or self._timeout
         job = _Job(fn, kwargs)
         self._queue.put(job)
         self._app.fireCustomEvent(self._event_id, "")
-        if not job.done.wait(self._timeout):
+        if not job.done.wait(timeout):
             job.cancelled = True
             raise RemoteCallError(
-                "Fusion did not respond within {} s (is a dialog open?)".format(self._timeout),
+                "Fusion did not respond within {} s (is a dialog open?)".format(timeout),
                 error_type="Timeout")
         if job.error is not None:
             raise job.error

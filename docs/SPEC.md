@@ -193,7 +193,7 @@ Failure: stop at the first operation that fails to create and report; option to 
 
 One Fusion add-in (Python). It serves the editor as a local web page and does all Fusion work itself.
 
-- **Editor window**: web app in the system browser. Canvas: Google Blockly, styled as Legos.
+- **Editor window**: web app in the system browser. Canvas: a small custom drag-and-drop editor styled as Legos (chosen over Blockly during M2; see README).
 - **Local server**: 127.0.0.1, free port, random token in the URL.
 - **Main-thread queue**: requests run on Fusion's main thread via a custom event.
 - **Compiler**: pure Python; flattens, resolves owners, checks conditions, plans operations. Unit tested outside Fusion.
@@ -283,8 +283,8 @@ library/
 
 ## Milestones
 
-1. **Bridge and introspection.** Local server, window, setup types and strategies, full parameter dumps. *(In progress: see README.)*
-2. **Single stack, apply.** Stock, Setup and toolpath blocks; WCS, Tool, Heights, Parameter override add-ons; ownership locking; full editors; save and apply one template.
+1. **Bridge and introspection.** Local server, window, setup types and strategies, full parameter dumps. *(Built.)*
+2. **Single stack, apply.** *(Built; awaiting first run inside Fusion.)* Stock, Setup and toolpath blocks; WCS, Tool, Heights, Parameter override add-ons; ownership locking; full editors; save and apply one template.
 3. **Nesting and geometry.** Nested templates, versioning, cycles; Model, Fixture, pocket, contour, hole detection; Capture from Fusion and Edit in Fusion's dialog.
 4. **Inputs and conditions.** Inputs, pass-through, Condition add-on, tool tie-breaks, stock carried between setups, preview polish, Undo this apply.
 5. **Extras.** Post/NC program add-on, setup sheets, optional local Fusion MCP access.

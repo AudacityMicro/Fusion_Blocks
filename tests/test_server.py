@@ -142,7 +142,9 @@ def test_serves_index(server):
 
 
 def test_serves_static_assets(server):
-    status, ctype, _ = get(server, "/app.js")
+    status, ctype, _ = get(server, "/editor.js")
+    assert status == 200 and "javascript" in ctype
+    status, ctype, _ = get(server, "/inspect.js")
     assert status == 200 and "javascript" in ctype
 
 

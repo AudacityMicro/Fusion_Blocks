@@ -145,3 +145,82 @@ def _safe(d):
         return d.call(lambda: 1)
     except Exception as e:  # noqa: BLE001
         return e
+
+
+# ---------------------------------------------------------------- M2 local api
+
+def _template_into_setup():
+    return {"schema": 1, "name": "T", "setupType": "MillingOperation", "stack": [
+        {"kind": "toolpath", "id": "t1", "strategy": "adaptive2d", "defaults": {}, "addons": []}]}
+
+
+def _main(fn, _timeout=None, **kw):
+    return fn(**kw)
+
+
+def test_local_methods_do_not_touch_fusion():
+    def never(fn, **kw):
+        raise AssertionError("local method went to Fusion")
+    d = api.make_dispatch(never, types.SimpleNamespace())
+    assert d("catalog", {})["addons"]
+    assert d("normalize", {"template": _template_into_setup()})["conflicts"] == []
+    assert d("compile", {"template": _template_into_setup()})["ok"] is True
+    assert d("newTemplate", {"name": "X"})["name"] == "X"
+
+
+def test_apply_template_compiles_then_runs_on_main():
+    seen = {}
+
+    def apply_plan(plan, setup_index=None, generate=False):
+        seen.update(plan=plan, setup_index=setup_index, generate=generate)
+        return {"created": [{"kind": "operation", "blockId": "t1"}], "failed": None}
+
+    calls = {}
+
+    def main(fn, _timeout=None, **kw):
+        calls["timeout"] = _timeout
+        return fn(**kw)
+
+    d = api.make_dispatch(main, types.SimpleNamespace(apply_plan=apply_plan))
+    out = d("applyTemplate", {"template": _template_into_setup(), "setup_index": 0,
+                              "generate": True})
+    assert out["ok"] is True
+    assert seen["setup_index"] == 0 and seen["generate"] is True
+    assert seen["plan"]["operations"][0]["strategy"] == "adaptive2d"
+    assert calls["timeout"] == api.APPLY_TIMEOUT_S
+
+
+def test_apply_template_refuses_bad_template_without_fusion():
+    def never(fn, **kw):
+        raise AssertionError("should not apply")
+    bad = {"stack": [{"kind": "setup", "id": "u", "stack": []}]}
+    out = api.make_dispatch(never, types.SimpleNamespace())("applyTemplate", {"template": bad})
+    assert out["ok"] is False and out["errors"]
+
+
+def test_library_methods(tmp_path):
+    from fusion_blocks.library import Library
+    d = api.make_dispatch(_main, types.SimpleNamespace(), Library(str(tmp_path)))
+    saved = d("saveTemplate", {"template": _template_into_setup()})
+    assert saved["version"] == 1
+    assert d("listTemplates", {})[0]["id"] == saved["id"]
+    assert d("loadTemplate", {"id": saved["id"]})["version"] == 1
+    assert d("libraryInfo", {})["root"] == str(tmp_path)
+
+
+def test_library_methods_without_library():
+    d = api.make_dispatch(_main, types.SimpleNamespace())
+    with pytest.raises(MethodNotFound):
+        d("listTemplates", {})
+
+
+def test_apply_plan_exists_in_bridge():
+    import os
+    path = os.path.join(os.path.dirname(api.__file__), "cam_bridge.py")
+    assert "def apply_plan(" in open(path).read()
+
+
+def test_call_accepts_timeout_override():
+    d = MainThreadDispatcher(FakeApp(respond=False), timeout=5)
+    box = call_from_other_thread(lambda: d.call(lambda: 1, _timeout=0.1))
+    assert box["error"].error_type == "Timeout"
