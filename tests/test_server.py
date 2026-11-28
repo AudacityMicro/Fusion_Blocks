@@ -153,3 +153,13 @@ def test_path_traversal_blocked(server):
     assert server.static_path("/../../tests/conftest.py") is None
     status, _, _ = get(server, "/missing.txt")
     assert status == 404
+
+
+def test_nan_in_result_is_valid_json():
+    s = BlocksServer(lambda m, p: {"v": float("nan"), "l": [float("inf"), 1.0]}, STATIC, token="t")
+    s.start()
+    try:
+        status, data = post(s, "x", token="t")
+        assert status == 200 and data["result"] == {"v": None, "l": [None, 1.0]}
+    finally:
+        s.stop()

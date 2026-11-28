@@ -22,6 +22,8 @@ GEOMETRY_KINDS = {
 }
 FLAG_ATTRS = ("isEditable", "isEnabled", "isVisible")
 
+import math  # noqa: E402
+
 
 def safe_get(obj, attr, default=None):
     """getattr that also swallows errors raised by Fusion property getters."""
@@ -39,7 +41,12 @@ def short_type(object_type):
 
 
 def to_jsonable(value):
-    """Keep primitives, turn lists into lists, anything else into str."""
+    """Keep primitives, turn lists into lists, anything else into str.
+
+    NaN and infinity become None: browsers reject them in JSON.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, (list, tuple)):
@@ -60,20 +67,40 @@ def iter_collection(collection):
             yield item
 
 
-def choices_of(value_obj):
-    """Return [{'name', 'value'}] for a ChoiceParameterValue, or None."""
+def choices_of(value_obj, debug=None):
+    """Return [{'name', 'value'}] for a ChoiceParameterValue, or None.
+
+    Fusion's Python API returns out-parameters as a tuple after the return
+    value: (success, names, values). Some builds drop the success flag, so
+    accept (names, values) too. ``debug``, if given, receives what happened.
+    """
     try:
         res = value_obj.getChoices()
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        if debug is not None:
+            debug["choicesError"] = "{}: {}".format(type(e).__name__, e)
         return None
-    # Python API returns (success, names, values)
-    if isinstance(res, tuple) and len(res) == 3:
-        ok, names, values = res
-        if not ok:
-            return None
-        return [{"name": to_jsonable(n), "value": to_jsonable(v)}
-                for n, v in zip(names, values)]
-    return None
+    names = values = None
+    if isinstance(res, (tuple, list)):
+        if len(res) == 3:
+            ok, names, values = res
+            if ok is False:
+                names = values = None
+        elif len(res) == 2:
+            names, values = res
+    if names is None or values is None:
+        if debug is not None:
+            debug["choicesError"] = "unexpected getChoices() result: {!r}".format(res)[:300]
+        return None
+    return [{"name": to_jsonable(n), "value": unquote(to_jsonable(v))}
+            for n, v in zip(list(names), list(values))]
+
+
+def unquote(value):
+    """Fusion lists choice values as expressions ("'from top'"); store them bare."""
+    if isinstance(value, str) and len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("\\'", "'")
+    return value
 
 
 def classify(value_obj):
@@ -107,7 +134,7 @@ def serialize_parameter(param):
     if kind in ("boolean", "float", "integer", "string", "choice"):
         out["value"] = to_jsonable(safe_get(value_obj, "value"))
     if kind == "choice":
-        out["choices"] = choices_of(value_obj)
+        out["choices"] = choices_of(value_obj, out)
     return out
 
 

@@ -13,6 +13,7 @@ Plain standard library, no Fusion imports, so it can be tested outside Fusion.
 
 import hmac
 import json
+import math
 import mimetypes
 import os
 import secrets
@@ -22,6 +23,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from . import config
+
+
+def _finite(value):
+    """Replace NaN/infinity (invalid JSON for browsers) with None, recursively."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(v) for v in value]
+    return value
 
 
 class MethodNotFound(Exception):
@@ -118,7 +130,7 @@ def _make_handler(server):
             return self.headers.get("Host", "") in server.allowed_hosts()
 
         def _send_json(self, status, payload):
-            body = json.dumps(payload).encode("utf-8")
+            body = json.dumps(_finite(payload)).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

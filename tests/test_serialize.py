@@ -110,3 +110,32 @@ def test_serialize_collection_sorted():
 def test_iter_plain_list():
     assert list(serialize.iter_collection([1, 2])) == [1, 2]
     assert list(serialize.iter_collection(None)) == []
+
+
+def test_nan_becomes_none():
+    d = serialize.serialize_parameter(Param("x", Value("FloatParameterValue", float("nan"))))
+    assert d["value"] is None
+    assert serialize.to_jsonable(float("inf")) is None
+
+
+def test_choices_two_tuple_and_errors():
+    class Two:
+        objectType = "adsk::cam::ChoiceParameterValue"
+        value = "a"
+        def getChoices(self):
+            return (["A", "B"], ["a", "b"])
+
+    class Weird(Two):
+        def getChoices(self):
+            return True
+
+    d = serialize.serialize_parameter(Param("x", Two()))
+    assert d["choices"] == [{"name": "A", "value": "a"}, {"name": "B", "value": "b"}]
+    d = serialize.serialize_parameter(Param("x", Weird()))
+    assert d["choices"] is None and "unexpected" in d["choicesError"]
+
+
+def test_choice_values_are_unquoted():
+    v = Value("ChoiceParameterValue", "from top", choices=[("Top height", "'from top'"), ("Odd", "plain")])
+    d = serialize.serialize_parameter(Param("bottomHeight_mode", v))
+    assert [c["value"] for c in d["choices"]] == ["from top", "plain"]

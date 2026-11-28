@@ -11,23 +11,33 @@ Base Fusion license only, and everything stays on your computer.
 - Status: **Milestone 2, block editor and apply.** Stack Stock, Setup and
   toolpath blocks; snap Tool, Heights, WCS, Model and Parameter override
   add-ons into their slots; edit every parameter of a setup or toolpath; save
-  versioned templates; apply them to Fusion. Not yet run inside Fusion: see
-  "First run in Fusion" below.
+  versioned templates; apply them to Fusion. Running in Fusion on Windows
+  (see "Verified in Fusion" below).
 
 ## Install in Fusion
 
-1. Clone or download this repo.
-2. In Fusion: **Utilities > Add-Ins > Scripts and Add-Ins** (or Shift+S).
-3. On the **Add-Ins** tab, click the **+** next to "My Add-Ins" and pick the
-   `FusionBlocks` folder (the one containing `FusionBlocks.manifest`).
-4. Select **FusionBlocks** and click **Run**. Tick **Run on Startup** if you
-   want it every session.
-5. Switch to the **Manufacture** workspace. There is a **Toolpath Blocks**
-   panel with an **Open Toolpath Blocks** button. (If the panel can't be
-   created on your Fusion build, the button goes in the Scripts and Add-Ins
-   panel instead.)
+Easiest: copy the `FusionBlocks` folder (the one containing
+`FusionBlocks.manifest`) into Fusion's add-ins folder. Fusion lists it
+automatically:
 
-The button opens `http://127.0.0.1:<port>/?token=...` in your default browser.
+- Windows: `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\FusionBlocks`
+- Mac: `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/FusionBlocks`
+
+Or keep it anywhere and add it with the **+** button in
+**Utilities > Add-Ins > Scripts and Add-Ins** (Shift+S).
+
+Then:
+
+1. In **Scripts and Add-Ins**, switch **FusionBlocks** on. Tick
+   **Run on Startup** to have it every session.
+2. In the **Manufacture** workspace, click the orange brick
+   (**Toolpath Blocks**) on the Milling or Utilities tab.
+3. The editor opens in your default browser at
+   `http://127.0.0.1:<port>/?token=...`. The same address is written to
+   `editor-url.txt` in the add-in folder while it runs.
+
+To toolpaths, Fusion needs a setup or at least one visible body in the open
+document; open a part before pressing **Reload** in the palette.
 
 ## Using the block editor
 
@@ -54,20 +64,24 @@ The button opens `http://127.0.0.1:<port>/?token=...` in your default browser.
 - **Apply to Fusion** shows what will be created, then creates it and reports
   any parameter that could not be set.
 
-## First run in Fusion
+## Verified in Fusion
 
-The editor and all its rules are tested, but the code that talks to Fusion
-(`cam_bridge.py`) has not been run inside Fusion yet. Things to check first:
+Checked on Windows against a real part (Nov 2026):
 
-1. The palette lists your toolpaths (milling and turning).
-2. In **Edit all parameters**, the heights show up as `bottomHeight_mode` etc.,
-   the setup shows `job_stock*` and `wcs_*` parameters. If Fusion uses
-   different names, tell us: the add-ons map to names in `addons.py`.
-3. The Tool add-on lists your tool libraries, tools and presets.
-4. Apply a small template and read the report for "Unknown parameter" or
-   "Could not set" warnings.
+- 55 milling strategies listed (`adaptive2d`, `contour2d`, `face`, `drill`...).
+- Height parameters (`clearanceHeight_mode` ... `bottomHeight_offset`), stock
+  (`job_stock*`) and WCS (`wcs_*`) names all match what the add-ons write.
+  Some strategies lack a height (2D Adaptive has no feed height); a write to a
+  missing parameter is reported as a warning.
+- Choice lists come from Fusion (e.g. bottom height: Model bottom, Stock top,
+  Selected contour(s), Origin...).
+- All tool libraries (document, local, Fusion samples, cloud) with tools and
+  presets.
+- Applying a toolpath template into an existing setup created the operation
+  with the tool, preset feeds/speeds, and heights set, with no warnings.
 
-If something fails, the error and its Python traceback appear in the editor.
+Not yet tried in Fusion: creating new setups from Stock + Setup blocks, WCS
+and Model add-ons on a real setup.
 
 ## Using the Inspector page (Milestone 1)
 

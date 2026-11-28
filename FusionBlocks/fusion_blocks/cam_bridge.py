@@ -201,7 +201,18 @@ def _setup_of_type(setup_type):
         if setup.operationType == op_type:
             yield setup
             return
-    scratch = cam.setups.add(cam.setups.createInput(op_type))
+    setup_input = cam.setups.createInput(op_type)
+    try:
+        setup_input.models = _resolve_models({"mode": "visible"})
+    except BridgeError:
+        raise BridgeError(
+            "This document has no setup and no visible bodies, so Fusion can't list "
+            "toolpaths. Open a part (or add a setup) and press Reload in the editor.")
+    try:
+        scratch = cam.setups.add(setup_input)
+    except Exception as e:  # noqa: BLE001
+        raise BridgeError("Fusion couldn't create a temporary setup to list toolpaths "
+                          "({}). Add a setup to this document and try again.".format(e))
     try:
         yield scratch
     finally:
@@ -211,10 +222,14 @@ def _setup_of_type(setup_type):
             pass
 
 
+NOT_TOOLPATHS = {"folder"}
+
+
 def strategies_for_type(setup_type):
     with _setup_of_type(setup_type) as setup:
         strategies = setup.operations.compatibleStrategies
         out = [_strategy_info(s) for s in serialize.iter_collection(strategies)]
+    out = [s for s in out if s["name"] not in NOT_TOOLPATHS]
     out.sort(key=lambda s: (s["title"] or "").lower())
     return out
 
@@ -234,6 +249,14 @@ def setup_type_parameters(setup_type):
     """Every setup parameter at defaults, from a SetupInput (nothing is added)."""
     setup_input = _cam().setups.createInput(_op_type(setup_type))
     params = serialize.serialize_parameters(setup_input.parameters)
+    # A SetupInput reports every parameter as not editable and its value as
+    # "<UNSPECIFIED>" because the setup doesn't exist yet. The expressions are
+    # the real defaults, so drop the misleading flags and values.
+    for p in params:
+        for flag in serialize.FLAG_ATTRS:
+            p.pop(flag, None)
+        if p.get("value") == "<UNSPECIFIED>":
+            p["value"] = serialize.unquote(p.get("expression"))
     return {"setupType": setup_type, "count": len(params), "parameters": params}
 
 

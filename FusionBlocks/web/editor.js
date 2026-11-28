@@ -353,10 +353,15 @@ function renderPalette() {
     onchange: async (e) => { S.paletteType = e.target.value; await refreshPaletteStrategies(); },
   }, ...types.map((t) => h("option", { value: t.name, selected: t.name === S.paletteType },
     SETUP_TYPE_LABELS[t.name])));
-  const tpSec = section("Toolpaths", typeSelect);
+  const reload = h("button", {
+    class: "link", title: "Reload toolpaths and parameters from Fusion",
+    onclick: async () => { S.strategies = {}; S.dumps = {}; S.toolLibs = null; S.tools = {}; renderPalette(); await refreshPaletteStrategies(); },
+  }, "Reload");
+  const tpSec = section("Toolpaths", h("span", { style: "display:flex;gap:8px;align-items:center" }, reload, typeSelect));
   const strategies = S.strategies[S.paletteType];
   if (!strategies) {
-    tpSec.appendChild(h("div", { class: "pal-empty" }, S.connected ? "Loading…" : "Connect to Fusion to list toolpaths."));
+    tpSec.appendChild(h("div", { class: "pal-empty" },
+      S.strategyError || (S.connected ? "Loading…" : "Connect to Fusion to list toolpaths.")));
   } else {
     const shown = strategies.filter((s) => match(s.title, s.name));
     if (!shown.length) tpSec.appendChild(h("div", { class: "pal-empty" }, "No matches."));
@@ -374,9 +379,11 @@ function renderPalette() {
 }
 
 async function refreshPaletteStrategies() {
+  S.strategyError = null;
   try {
     await loadStrategies(S.paletteType);
   } catch (e) {
+    S.strategyError = e.message;
     toast(e.message, "error");
   }
   renderPalette();
@@ -818,13 +825,13 @@ function renderSettingField(f, value, dump, onchange) {
     }
     return field(f.label, h("select", { onchange: (e) => onchange(e.target.value) },
       h("option", { value: "", selected: !value }, `(Fusion default: ${choiceName(p, unquote(p.expression))})`),
-      ...p.choices.map((c) => h("option", { value: c.value, selected: c.value === value }, c.name))));
+      ...p.choices.map((c) => h("option", { value: unquote(c.value), selected: unquote(c.value) === unquote(value) }, c.name))));
   }
   return field(f.label, textInput(value, onchange));
 }
 
 function choiceName(p, value) {
-  const c = (p.choices || []).find((x) => x.value === value);
+  const c = (p.choices || []).find((x) => unquote(x.value) === unquote(value));
   return c ? c.name : value;
 }
 
@@ -851,7 +858,7 @@ function renderParamValueField(f, value, p, onchange) {
   if (p && p.kind === "choice" && p.choices) {
     return field(f.label, h("select", { onchange: (e) => onchange(quote(e.target.value)) },
       h("option", { value: "", selected: !value }, "(pick)"),
-      ...p.choices.map((c) => h("option", { value: c.value, selected: quote(c.value) === value }, c.name))));
+      ...p.choices.map((c) => h("option", { value: unquote(c.value), selected: quote(c.value) === quote(unquote(value || "")) }, c.name))));
   }
   if (p && p.kind === "boolean") {
     return field(f.label, h("select", { onchange: (e) => onchange(e.target.value) },
@@ -1021,7 +1028,7 @@ function valueEditor(p, value, onchange) {
   if (p.kind === "choice" && p.choices) {
     const cur = unquote(value);
     return h("select", { onchange: (e) => onchange(quote(e.target.value)) },
-      ...p.choices.map((c) => h("option", { value: c.value, selected: c.value === cur }, c.name)));
+      ...p.choices.map((c) => h("option", { value: unquote(c.value), selected: unquote(c.value) === cur }, c.name)));
   }
   return h("input", { type: "text", class: "mono", value: value ?? "", onchange: (e) => onchange(e.target.value) });
 }
