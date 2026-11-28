@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "id": "8f3b6a52-4c1e-4d7a-9b0e-2f6c1d9a7e41",
+  "author": "AudacityMicro",
+  "description": {
+    "": "Toolpath Blocks: build CAM workflows by stacking blocks, then apply them as templates."
+  },
+  "version": "0.1.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}

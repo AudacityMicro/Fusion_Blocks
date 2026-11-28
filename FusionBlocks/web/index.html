@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Toolpath Blocks</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Toolpath Blocks</h1>
+    <span class="subtitle">Milestone 1: parameter introspection</span>
+    <span id="conn" class="pill pill-off">Connecting…</span>
+  </header>
+
+  <main>
+    <section class="panel" id="status-panel">
+      <h2>Fusion</h2>
+      <dl id="status"></dl>
+      <button id="refresh">Refresh</button>
+    </section>
+
+    <section class="panel">
+      <h2>Source</h2>
+      <label>Setup
+        <select id="setup"></select>
+      </label>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-mode="strategy">Strategy defaults</button>
+        <button class="tab" data-mode="setup">Setup parameters</button>
+        <button class="tab" data-mode="operation">Existing operation</button>
+        <button class="tab" data-mode="selected">Selected in Fusion</button>
+      </div>
+
+      <div class="mode" data-mode="strategy">
+        <label>Strategy <select id="strategy"></select></label>
+      </div>
+      <div class="mode hidden" data-mode="operation">
+        <label>Operation <select id="operation"></select></label>
+      </div>
+      <div class="mode hidden" data-mode="setup">
+        <p class="hint">Every parameter on the chosen setup (WCS, stock, model…).</p>
+      </div>
+      <div class="mode hidden" data-mode="selected">
+        <p class="hint">Select one operation in Fusion's browser, then load.</p>
+      </div>
+
+      <button id="load" class="primary">Load parameters</button>
+    </section>
+
+    <section class="panel wide">
+      <div class="result-head">
+        <h2 id="result-title">Parameters</h2>
+        <input id="filter" type="search" placeholder="Filter by name or title">
+        <label class="inline"><input id="editable-only" type="checkbox"> Editable only</label>
+        <button id="download" disabled>Download JSON</button>
+      </div>
+      <p id="message" class="hint"></p>
+      <div class="table-wrap">
+        <table id="params">
+          <thead>
+            <tr><th>Name</th><th>Title</th><th>Kind</th><th>Value</th><th>Expression</th><th>Flags</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
